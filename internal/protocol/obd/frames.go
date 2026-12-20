@@ -165,6 +165,18 @@ func extractDataBytes(response string, serviceResp, pid uint8) ([]byte, error) {
 	return nil, fmt.Errorf("no valid response for PID 0x%02X in: %q", pid, response)
 }
 
+// extractFreezeBytes returns the data bytes of a mode 02 (freeze frame) reply
+// for pid in frame, e.g. "7E8 05 42 0C 00 0E EC" → [0x0E, 0xEC]. The reply
+// echoes the PID and the frame number before the data.
+func extractFreezeBytes(response string, pid, frame uint8) ([]byte, error) {
+	for _, m := range parseMessages(response) {
+		if d := payloadFrom(m, 0x42, int(pid)); len(d) > 3 && d[2] == frame {
+			return d[3:], nil
+		}
+	}
+	return nil, fmt.Errorf("no valid freeze-frame reply for PID 0x%02X in: %q", pid, response)
+}
+
 // extractVIN reads the VIN from a Mode 09 PID 02 reply.
 //
 // CAN: one ISO-TP message 49 02 01 + 17 ASCII bytes.

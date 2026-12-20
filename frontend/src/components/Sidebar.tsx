@@ -1,7 +1,7 @@
 import React from 'react'
-import { Plug, LayoutDashboard, AlertTriangle, Wrench } from 'lucide-react'
+import { Plug, LayoutDashboard, AlertTriangle, Wrench, Car } from 'lucide-react'
 
-export type Page = 'connect' | 'dashboard' | 'diagnostics'
+export type Page = 'connect' | 'dashboard' | 'diagnostics' | 'faultmap'
 
 interface SidebarProps {
   current: Page
@@ -9,10 +9,12 @@ interface SidebarProps {
   connected: boolean
 }
 
-const navItems: { id: Page; label: string; Icon: typeof Plug }[] = [
-  { id: 'connect', label: 'Connect', Icon: Plug },
+// `offline` pages work without a connection to the car.
+const navItems: { id: Page; label: string; Icon: typeof Plug; offline?: boolean }[] = [
+  { id: 'connect', label: 'Connect', Icon: Plug, offline: true },
   { id: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard },
   { id: 'diagnostics', label: 'Diagnostics', Icon: AlertTriangle },
+  { id: 'faultmap', label: 'Fault Map', Icon: Car, offline: true },
 ]
 
 export default function Sidebar({ current, onNavigate, connected }: SidebarProps) {
@@ -24,9 +26,9 @@ export default function Sidebar({ current, onNavigate, connected }: SidebarProps
         <span className="hidden lg:block font-bold text-white tracking-tight">CarDiag</span>
       </div>
 
-      {navItems.map(({ id, label, Icon }) => {
+      {navItems.map(({ id, label, Icon, offline }) => {
         const active = current === id
-        const disabled = !connected && id !== 'connect'
+        const disabled = !connected && !offline
         return (
           <button
             key={id}

@@ -251,6 +251,32 @@ func (a *App) ReadDTCs() []models.DTC {
 	return dtcs
 }
 
+// ReadFreezeFrame returns the snapshot of engine data stored when a fault code
+// set. Readings that could be read are returned even if some failed; an error
+// comes back only when the snapshot couldn't be read at all.
+func (a *App) ReadFreezeFrame() (models.FreezeFrame, error) {
+	a.mu.Lock()
+	svc := a.diagService
+	a.mu.Unlock()
+
+	empty := models.FreezeFrame{Readings: []models.PIDReading{}}
+	if svc == nil {
+		return empty, fmt.Errorf("not connected")
+	}
+
+	ff, err := svc.ReadFreezeFrame()
+	if err != nil {
+		a.logger.Error("ReadFreezeFrame incomplete", zap.Error(err))
+		if ff.DTC == "" {
+			return empty, err
+		}
+	}
+	if ff.Readings == nil {
+		ff.Readings = []models.PIDReading{}
+	}
+	return ff, nil
+}
+
 // ClearDTCs sends Mode 04 to clear stored DTCs.
 func (a *App) ClearDTCs() error {
 	a.mu.Lock()

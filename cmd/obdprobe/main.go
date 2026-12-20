@@ -97,13 +97,31 @@ func main() {
 	if err != nil {
 		fmt.Printf("   (DTC description DB unavailable: %v)\n", err)
 	}
-	dtcs, err := services.NewDiagService(client, dtcDB).ReadAllDTCs()
+	diag := services.NewDiagService(client, dtcDB)
+	dtcs, err := diag.ReadAllDTCs()
 	if err != nil {
 		fmt.Printf("== DTC read error: %v\n", err)
 	}
 	fmt.Printf("== DTCs found: %d\n", len(dtcs))
 	for _, d := range dtcs {
 		fmt.Printf("   %s [%s] %s\n", d.Code, d.Status, d.Description)
+	}
+
+	for _, cmd := range []string{"020200", "020000"} {
+		r, err := mgr.SendOBD(cmd)
+		fmt.Printf("== freeze %s raw: %q err=%v\n", cmd, r, err)
+	}
+	ff, err := diag.ReadFreezeFrame()
+	if err != nil {
+		fmt.Printf("== freeze frame read error: %v\n", err)
+	}
+	fmt.Printf("== freeze frame: DTC=%q %s, %d readings\n", ff.DTC, ff.Description, len(ff.Readings))
+	for _, r := range ff.Readings {
+		if r.Text != "" {
+			fmt.Printf("   %-20s %s\n", r.Name, r.Text)
+			continue
+		}
+		fmt.Printf("   %-20s %.2f %s\n", r.Name, r.Value, r.Unit)
 	}
 
 	pids := []string{"0C", "0D", "05", "0F", "11", "04", "0B", "10", "2F", "42"}

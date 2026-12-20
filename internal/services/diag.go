@@ -76,6 +76,18 @@ func (s *DiagService) ReadAllDTCs() ([]models.DTC, error) {
 	return result, errors.Join(errs...)
 }
 
+// ReadFreezeFrame reads the freeze frame and adds the triggering code's
+// description. Partial results come back with the error, as in ReadAllDTCs.
+func (s *DiagService) ReadFreezeFrame() (models.FreezeFrame, error) {
+	ff, err := s.client.ReadFreezeFrame()
+	if ff.DTC != "" && s.dtcDB != nil {
+		if desc, e := s.dtcDB.LookupDescription(ff.DTC); e == nil && desc != "" {
+			ff.Description = desc
+		}
+	}
+	return ff, err
+}
+
 // ClearDTCs sends Mode 04 to clear stored DTCs.
 func (s *DiagService) ClearDTCs() error {
 	return s.client.ClearDTCs()

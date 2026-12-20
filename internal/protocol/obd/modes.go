@@ -2,7 +2,9 @@ package obd
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -83,14 +85,23 @@ func (c *Client) ReadPID(pid uint8) (models.PIDReading, error) {
 		return models.PIDReading{}, err
 	}
 
-	return models.PIDReading{
-		PID:       pid,
+	return reading(def, data), nil
+}
+
+// reading decodes data for def.
+func reading(def PIDDef, data []byte) models.PIDReading {
+	r := models.PIDReading{
+		PID:       def.PID,
 		Name:      def.Name,
 		Value:     def.Decode(data),
 		Unit:      def.Unit,
 		RawBytes:  data,
 		Timestamp: time.Now(),
-	}, nil
+	}
+	if def.Describe != nil {
+		r.Text = def.Describe(data)
+	}
+	return r
 }
 
 // ReadPIDByName reads a PID specified by its hex string name (e.g. "0C" for RPM).
@@ -119,17 +130,26 @@ func (c *Client) isSupported(pid uint8) bool {
 	return c.supported[pid]
 }
 
-// loadSupported reads the supported-PID bitmaps. It returns the PIDs found and
-// the highest PID the bitmaps cover (nil, 0 when even 0100 got no answer).
+// loadSupported reads the Mode 01 supported-PID bitmaps (0100, 0120, ...).
 func (c *Client) loadSupported() (map[uint8]bool, uint8) {
-	var m map[uint8]bool
-	for base := 0x00; base <= 0xC0; base += 0x20 {
+	return readBitmaps(func(base uint8) ([]byte, error) {
 		var data []byte
 		_, err := c.query(fmt.Sprintf("01%02X", base), func(r string) bool {
-			d, e := extractDataBytes(r, 0x41, uint8(base))
+			d, e := extractDataBytes(r, 0x41, base)
 			data = d
 			return e == nil && len(d) >= 4
 		})
+		return data, err
+	})
+}
+
+// readBitmaps reads supported-PID bitmaps with read, which returns the data
+// bytes for bitmap PID base (0x00, 0x20, ...). It returns the PIDs found and
+// the highest PID the bitmaps cover (nil, 0 when the first bitmap got no answer).
+func readBitmaps(read func(base uint8) ([]byte, error)) (map[uint8]bool, uint8) {
+	var m map[uint8]bool
+	for base := 0x00; base <= 0xC0; base += 0x20 {
+		data, err := read(uint8(base))
 		if err != nil {
 			return m, uint8(base) // PIDs up to base are known; above is unknown
 		}
@@ -173,6 +193,64 @@ func (c *Client) readDTCs(mode string, svc byte, status models.DTCStatus) ([]mod
 		return nil, err
 	}
 	return ParseDTCResponse(resp, status), nil
+}
+
+// freezeFrameNo is the freeze frame that generic OBD-II reads. Engine computers
+// that keep more than one snapshot expose only this one through mode 02.
+const freezeFrameNo = 0x00
+
+// ReadFreezeFrame reads the freeze frame (mode 02): the code that triggered the
+// snapshot, then every PID stored in it that this package can decode. When no
+// snapshot is stored it returns an empty FreezeFrame and no error. Readings
+// that fail are left out and reported in the error alongside the rest.
+func (c *Client) ReadFreezeFrame() (models.FreezeFrame, error) {
+	ff := models.FreezeFrame{Readings: []models.PIDReading{}}
+
+	// PID 02 holds the code that caused the snapshot; 00 00 means none stored.
+	dtc, err := c.readFreeze(0x02, 2)
+	if err != nil {
+		return ff, fmt.Errorf("freeze frame DTC: %w", err)
+	}
+	if dtc[0] == 0 && dtc[1] == 0 {
+		return ff, nil
+	}
+	ff.DTC = ParseDTCBytes(dtc[0], dtc[1]).Code
+
+	supported, covered := readBitmaps(func(base uint8) ([]byte, error) {
+		return c.readFreeze(base, 4)
+	})
+	pids := make([]int, 0, len(pidDefs))
+	for pid := range pidDefs {
+		pids = append(pids, int(pid))
+	}
+	sort.Ints(pids)
+
+	var errs []error
+	for _, p := range pids {
+		pid := uint8(p)
+		if supported != nil && pid <= covered && !supported[pid] {
+			continue // the vehicle didn't store it
+		}
+		data, err := c.readFreeze(pid, 1)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		ff.Readings = append(ff.Readings, reading(pidDefs[pid], data))
+	}
+	return ff, errors.Join(errs...)
+}
+
+// readFreeze reads pid from the freeze frame, retrying until the reply holds
+// at least need data bytes.
+func (c *Client) readFreeze(pid uint8, need int) ([]byte, error) {
+	var data []byte
+	_, err := c.query(fmt.Sprintf("02%02X%02X", pid, freezeFrameNo), func(r string) bool {
+		d, e := extractFreezeBytes(r, pid, freezeFrameNo)
+		data = d
+		return e == nil && len(d) >= need
+	})
+	return data, err
 }
 
 // ClearDTCs sends Mode 04 to clear stored DTCs. It is never retried.
