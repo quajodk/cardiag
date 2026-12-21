@@ -19,7 +19,7 @@ Built with Go + React/TypeScript + Wails v2.
 ## Prerequisites
 
 - **Go 1.21+** — https://go.dev/dl/
-- **Node.js 18+** — https://nodejs.org/
+- **Node.js 22.12+** (22.x, 24.x or 26+) — https://nodejs.org/
 - **Wails v2 CLI** — `go install github.com/wailsapp/wails/v2/cmd/wails@latest`
 - **Platform dependencies:**
   - macOS: Xcode Command Line Tools (`xcode-select --install`)
