@@ -85,6 +85,14 @@ export function ReadDTCs() {
 }
 
 /**
+ * Snapshot of engine data the ECU stored when a fault code set (OBD mode 02).
+ * @returns {Promise<{dtc: string, description: string, readings: Array<{pid: number, name: string, value: number, unit: string, text?: string}>}>}
+ */
+export function ReadFreezeFrame() {
+  return call('ReadFreezeFrame');
+}
+
+/**
  * @returns {Promise<void>}
  */
 export function ClearDTCs() {

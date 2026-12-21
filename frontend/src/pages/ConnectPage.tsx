@@ -75,7 +75,7 @@ export default function ConnectPage() {
 
         {adapters.length === 0 ? (
           <p className="text-sm text-muted py-4 text-center">
-            {isScanning ? 'Scanning for adapters…' : 'No adapters found. Connect your OBD adapter and rescan.'}
+            {isScanning ? 'Scanning for adapters…' : 'No adapters found. Plug in a USB/Bluetooth adapter, or join the WiFi adapter\'s network, then rescan.'}
           </p>
         ) : (
           <div className="flex flex-col gap-2">
@@ -117,7 +117,8 @@ export default function ConnectPage() {
         )}
       </div>
 
-      {/* Baud rate */}
+      {/* Baud rate (serial adapters only) */}
+      {!selectedPort.startsWith('tcp://') && (
       <div className="bg-surface-raised rounded-xl border border-surface-overlay p-4 flex flex-col gap-3">
         <span className="text-sm font-medium text-gray-300">Baud Rate</span>
         <div className="relative">
@@ -134,6 +135,7 @@ export default function ConnectPage() {
         </div>
         <p className="text-xs text-muted">38400 works for most ELM327 adapters. Try 115200 for newer adapters.</p>
       </div>
+      )}
 
       {/* Error */}
       {error && (

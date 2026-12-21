@@ -21,6 +21,8 @@ func ParseDTCBytes(b1, b2 byte) models.DTC {
 	d3 := (b2 & 0xF0) >> 4
 	d4 := b2 & 0x0F
 
+	// Top two bits select the system (SAE J2012): 00 P, 01 C, 10 B, 11 U.
+	// "Manufacturer specific" is the first digit (d1), not the category.
 	var prefix string
 	var cat models.DTCCategory
 	switch category {
@@ -28,14 +30,11 @@ func ParseDTCBytes(b1, b2 byte) models.DTC {
 		prefix = "P"
 		cat = models.DTCCategoryPowertrain
 	case 1:
-		prefix = "P" // manufacturer specific powertrain
-		cat = models.DTCCategoryPowertrain
+		prefix = "C"
+		cat = models.DTCCategoryChassis
 	case 2:
 		prefix = "B"
 		cat = models.DTCCategoryBody
-	case 3:
-		prefix = "C"
-		cat = models.DTCCategoryChassis
 	default:
 		prefix = "U"
 		cat = models.DTCCategoryNetwork
@@ -49,35 +48,43 @@ func ParseDTCBytes(b1, b2 byte) models.DTC {
 }
 
 // ParseDTCResponse parses a Mode 03/07/0A response string into a slice of DTCs.
-// ELM327 response example (with headers on):
 //
-//	"7E8 06 43 02 01 23 04 56"
-//	"7E8 02 43 00"   (no DTCs)
+// On CAN the payload is <service> <count> <DTC pairs...>, possibly split over
+// several ISO-TP frames:
+//
+//	"7E8 10 0C 43 05 00 31 00 37"
+//	"7E8 21 01 02 01 13 05 00 00"   → P0031 P0037 P0102 P0113 P0500
+//	"7E8 02 43 00"                  → no DTCs
+//
+// Legacy protocols have no count byte: <service> <DTC pairs...> per line.
 func ParseDTCResponse(response string, status models.DTCStatus) []models.DTC {
-	lines := splitLines(response)
 	var dtcs []models.DTC
-
-	for _, line := range lines {
-		hexBytes := parseHexLine(line)
-		if len(hexBytes) < 2 {
-			continue
-		}
-
-		// Find service response byte 0x43 (Mode 03), 0x47 (07), 0x4A (0A)
-		startIdx := -1
-		for i, b := range hexBytes {
-			if b == 0x43 || b == 0x47 || b == 0x4A {
-				startIdx = i + 1
-				break
+	for _, m := range parseMessages(response) {
+		var pairs []byte
+		if m.can {
+			if len(m.data) < 2 || !isDTCService(m.data[0]) {
+				continue
 			}
-		}
-		if startIdx < 0 {
-			continue
+			pairs = m.data[2:]
+			if n := 2 * int(m.data[1]); n < len(pairs) {
+				pairs = pairs[:n]
+			}
+		} else {
+			start := -1
+			for i, b := range m.data {
+				if isDTCService(b) {
+					start = i + 1
+					break
+				}
+			}
+			if start < 0 {
+				continue
+			}
+			pairs = m.data[start:]
 		}
 
-		data := hexBytes[startIdx:]
-		for i := 0; i+1 < len(data); i += 2 {
-			b1, b2 := data[i], data[i+1]
+		for i := 0; i+1 < len(pairs); i += 2 {
+			b1, b2 := pairs[i], pairs[i+1]
 			if b1 == 0x00 && b2 == 0x00 {
 				continue // padding
 			}
@@ -88,3 +95,5 @@ func ParseDTCResponse(response string, status models.DTCStatus) []models.DTC {
 	}
 	return dtcs
 }
+
+func isDTCService(b byte) bool { return b == 0x43 || b == 0x47 || b == 0x4A }

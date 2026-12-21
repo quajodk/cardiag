@@ -7,5 +7,8 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    // The 3D fault map (three.js) is its own ~630 kB chunk, loaded only when
+    // that page opens, and the desktop app reads it from disk.
+    chunkSizeWarningLimit: 700,
   },
 })

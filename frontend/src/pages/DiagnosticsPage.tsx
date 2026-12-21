@@ -1,23 +1,49 @@
 import React from 'react'
-import { ScanLine, Trash2, AlertCircle, CheckCircle2 } from 'lucide-react'
-import { ReadDTCs, ClearDTCs } from '../wailsjs/go/main/App'
-import { useDTCStore } from '../store/dtc'
+import { ScanLine, Trash2, AlertCircle, CheckCircle2, Car } from 'lucide-react'
+import { ReadDTCs, ClearDTCs, ReadFreezeFrame } from '../wailsjs/go/main/App'
+import { useDTCStore, DTC } from '../store/dtc'
 import DTCCard from '../components/DTCCard'
+import FreezeFrameCard from '../components/FreezeFrameCard'
 
-export default function DiagnosticsPage() {
-  const { dtcs, isScanning, isClearing, error, lastScanTime, setDTCs, setScanning, setClearing, setError, setLastScanTime } = useDTCStore()
+export default function DiagnosticsPage({ onShowFaultMap }: { onShowFaultMap?: () => void }) {
+  const {
+    dtcs, isScanning, isClearing, error, lastScanTime, setDTCs, setScanning, setClearing, setError, setLastScanTime,
+    freezeFrame, isReadingFreeze, freezeError, setFreezeFrame, setReadingFreeze, setFreezeError,
+  } = useDTCStore()
+  const busy = isScanning || isReadingFreeze || isClearing
+
+  async function readFreezeFrame() {
+    setReadingFreeze(true)
+    setFreezeError(null)
+    try {
+      setFreezeFrame(await ReadFreezeFrame())
+    } catch (e: any) {
+      setFreezeFrame(null)
+      setFreezeError(e?.message ?? String(e))
+    } finally {
+      setReadingFreeze(false)
+    }
+  }
 
   async function scan() {
     setScanning(true)
     setError(null)
+    let found: DTC[] = []
     try {
-      const result = await ReadDTCs()
-      setDTCs(result)
+      found = await ReadDTCs()
+      setDTCs(found)
       setLastScanTime(Date.now())
     } catch (e: any) {
       setError(e?.message ?? String(e))
     } finally {
       setScanning(false)
+    }
+    // The freeze frame only exists alongside a fault code.
+    if (found.length > 0) {
+      await readFreezeFrame()
+    } else {
+      setFreezeFrame(null)
+      setFreezeError(null)
     }
   }
 
@@ -28,6 +54,8 @@ export default function DiagnosticsPage() {
     try {
       await ClearDTCs()
       setDTCs([])
+      setFreezeFrame(null) // mode 04 erases the freeze frame too
+      setFreezeError(null)
       setLastScanTime(Date.now())
     } catch (e: any) {
       setError(e?.message ?? String(e))
@@ -55,16 +83,25 @@ export default function DiagnosticsPage() {
         <div className="flex gap-2">
           <button
             onClick={scan}
-            disabled={isScanning}
+            disabled={busy}
             className="flex items-center gap-2 px-4 py-2 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-50 text-white text-sm font-medium transition-colors"
           >
             <ScanLine size={14} className={isScanning ? 'animate-pulse' : ''} />
             {isScanning ? 'Scanning…' : 'Scan for DTCs'}
           </button>
+          {dtcs.length > 0 && onShowFaultMap && (
+            <button
+              onClick={onShowFaultMap}
+              className="flex items-center gap-2 px-4 py-2 rounded-lg border border-accent/50 text-accent hover:bg-accent/10 text-sm font-medium transition-colors"
+            >
+              <Car size={14} />
+              Show on 3D map
+            </button>
+          )}
           {dtcs.length > 0 && (
             <button
               onClick={clearAll}
-              disabled={isClearing}
+              disabled={busy}
               className="flex items-center gap-2 px-4 py-2 rounded-lg border border-red-500/50 text-red-400 hover:bg-red-500/10 disabled:opacity-50 text-sm font-medium transition-colors"
             >
               <Trash2 size={14} />
@@ -104,6 +141,11 @@ export default function DiagnosticsPage() {
             </div>
           ))}
         </div>
+      )}
+
+      {/* Freeze frame: the engine data saved when the first code set */}
+      {dtcs.length > 0 && (freezeFrame || isReadingFreeze || freezeError) && (
+        <FreezeFrameCard frame={freezeFrame} loading={isReadingFreeze} error={freezeError} />
       )}
 
       {/* DTC list */}

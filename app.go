@@ -76,10 +76,15 @@ func (a *App) shutdown(ctx context.Context) {
 
 // GetAvailableAdapters returns a list of detected OBD adapters on serial ports.
 func (a *App) GetAvailableAdapters() []models.AdapterInfo {
-	adapters, err := transport.ScanAdapters()
+	// WiFi adapters first: when one answers, it is almost certainly the OBD dongle.
+	adapters := transport.ScanWiFiAdapters()
+	serial, err := transport.ScanAdapters()
 	if err != nil {
 		a.logger.Error("adapter scan failed", zap.Error(err))
-		return []models.AdapterInfo{}
+	}
+	adapters = append(adapters, serial...)
+	if adapters == nil {
+		adapters = []models.AdapterInfo{}
 	}
 	return adapters
 }
@@ -99,15 +104,26 @@ func (a *App) Connect(port string, baudRate int) error {
 		baudRate = 38400
 	}
 
-	ser, err := transport.NewSerialAdapter(port, baudRate)
-	if err != nil {
-		return fmt.Errorf("open serial port: %w", err)
+	var ad transport.Adapter
+	if addr, ok := transport.ParseTCPPort(port); ok {
+		tcp, err := transport.NewTCPAdapter(addr)
+		if err != nil {
+			return fmt.Errorf("connect WiFi adapter: %w", err)
+		}
+		ad = tcp
+		baudRate = 0
+	} else {
+		ser, err := transport.NewSerialAdapter(port, baudRate)
+		if err != nil {
+			return fmt.Errorf("open serial port: %w", err)
+		}
+		ad = ser
 	}
-	a.adapter = ser
+	a.adapter = ad
 
-	mgr := elm327.NewManager(ser, a.logger)
+	mgr := elm327.NewManager(ad, a.logger)
 	if err := mgr.Init(); err != nil {
-		_ = ser.Close()
+		_ = ad.Close()
 		return fmt.Errorf("ELM327 init: %w", err)
 	}
 	a.manager = mgr
@@ -226,10 +242,39 @@ func (a *App) ReadDTCs() []models.DTC {
 
 	dtcs, err := svc.ReadAllDTCs()
 	if err != nil {
-		a.logger.Error("ReadDTCs failed", zap.Error(err))
-		return []models.DTC{}
+		// Keep whatever was read; only the failed modes are missing.
+		a.logger.Error("ReadDTCs incomplete", zap.Error(err))
+	}
+	if dtcs == nil {
+		dtcs = []models.DTC{}
 	}
 	return dtcs
+}
+
+// ReadFreezeFrame returns the snapshot of engine data stored when a fault code
+// set. Readings that could be read are returned even if some failed; an error
+// comes back only when the snapshot couldn't be read at all.
+func (a *App) ReadFreezeFrame() (models.FreezeFrame, error) {
+	a.mu.Lock()
+	svc := a.diagService
+	a.mu.Unlock()
+
+	empty := models.FreezeFrame{Readings: []models.PIDReading{}}
+	if svc == nil {
+		return empty, fmt.Errorf("not connected")
+	}
+
+	ff, err := svc.ReadFreezeFrame()
+	if err != nil {
+		a.logger.Error("ReadFreezeFrame incomplete", zap.Error(err))
+		if ff.DTC == "" {
+			return empty, err
+		}
+	}
+	if ff.Readings == nil {
+		ff.Readings = []models.PIDReading{}
+	}
+	return ff, nil
 }
 
 // ClearDTCs sends Mode 04 to clear stored DTCs.
